@@ -35,6 +35,20 @@ export class AnswerModel {
   }
 }
 
+/**
+ * Matrix question row
+ * - each row is answered like a single answer question (with the matrix answers as options) and its answer is stored under the row variable
+ */
+export class MatrixRowModel {
+  text: string;
+  variable: string;
+
+  constructor(data = null) {
+    this.text = _.get(data, 'text');
+    this.variable = _.get(data, 'variable');
+  }
+}
+
 export class QuestionModel {
   text: string;
   variable: string;
@@ -46,9 +60,13 @@ export class QuestionModel {
   answerType: string;
   answersDisplay: string;
   answers: AnswerModel[];
+  matrixRows: MatrixRowModel[];
 
   // used by ui
   collapsed: boolean;
+
+  // used by ui - matrix row questions (see getMatrixRowQuestions)
+  matrixQuestion?: QuestionModel;
 
   constructor(data = null) {
     this.text = _.get(data, 'text');
@@ -65,6 +83,66 @@ export class QuestionModel {
       _.get(data, 'answers', []),
       (lData: any) => {
         return new AnswerModel(lData);
+      });
+
+    // matrix rows
+    this.matrixRows = this.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value ?
+      _.map(
+        _.get(data, 'matrixRows', []),
+        (lData: any) => {
+          return new MatrixRowModel(lData);
+        }) :
+      undefined;
+  }
+
+  /**
+   * Check if a question is a matrix (single choice grid) question
+   */
+  static isMatrix(question: QuestionModel): boolean {
+    return question?.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value;
+  }
+
+  /**
+   * A matrix question doesn't have an answer of its own
+   * - each row is answered (and stored under its own variable) like a single answer question, using the matrix answers as options
+   * - this converts rows to single answer questions (row questions keep a reference to their matrix question)
+   */
+  static getMatrixRowQuestions(question: QuestionModel): QuestionModel[] {
+    // not a matrix ?
+    if (
+      !QuestionModel.isMatrix(question) ||
+      !question.matrixRows?.length
+    ) {
+      return [];
+    }
+
+    // convert rows
+    return question.matrixRows
+      .filter((row) => !!row?.variable)
+      .map((row) => {
+        // create question
+        const rowQuestion: QuestionModel = new QuestionModel({
+          text: row.text,
+          variable: row.variable,
+          category: question.category,
+          required: question.required,
+          inactive: question.inactive,
+          multiAnswer: false,
+          answerType: Constants.ANSWER_TYPES.SINGLE_SELECTION.value,
+          answersDisplay: Constants.ANSWERS_DISPLAY.HORIZONTAL.value,
+          answers: (question.answers || []).map((answer) => ({
+            label: answer.label,
+            value: answer.value,
+            alert: answer.alert,
+            order: answer.order
+          }))
+        });
+
+        // keep matrix
+        rowQuestion.matrixQuestion = question;
+
+        // finished
+        return rowQuestion;
       });
   }
 
@@ -91,6 +169,13 @@ export class QuestionModel {
       if (questions) {
         for (let questionIndex: number = 0; questionIndex < questions.length; questionIndex++) {
           const question: QuestionModel = questions[questionIndex];
+
+          // matrix ? => rows are answered using the matrix options (with their alert flag)
+          if (QuestionModel.isMatrix(question)) {
+            mapQuestions(QuestionModel.getMatrixRowQuestions(question));
+            continue;
+          }
+
           // alert applies only to those questions that have option values
           if (
             (
@@ -147,23 +232,50 @@ export class QuestionModel {
       [propertyPath: string]: IModelArrayProperties
     },
     fileType: ImportDataExtension,
-    extraDataUsedToFormat: any
+    extraDataUsedToFormat: any,
+    translate?: (token: string) => string
   ) {
     // determine if this is a flat file
     const isFlat: boolean = fileType !== ImportDataExtension.JSON;
 
     // determine questionnaire question types
+    // - and the option that triggered each follow-up question of a multiple answers question, since exports prefix them with it (e.g. "Option A – Please specify")
+    // - and the matrix of each matrix row, since exports prefix rows with it (e.g. "Symptoms – Fever")
     const questionTypes: {
+      [variable: string]: string
+    } = {};
+    const parentAnswerLabels: {
       [variable: string]: string
     } = {};
     const determineTypes = (questions: QuestionModel[]) => {
       _.each(questions, (question: QuestionModel) => {
+        // matrix ? => rows are single answer questions, exported as "Matrix text – Row text"
+        if (question?.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value) {
+          _.each(question.matrixRows, (row: MatrixRowModel) => {
+            if (row?.variable) {
+              questionTypes[row.variable] = Constants.ANSWER_TYPES.SINGLE_SELECTION.value;
+              parentAnswerLabels[row.variable] = question.text;
+            }
+          });
+
+          // finished
+          return;
+        }
+
         // map current question
         questionTypes[question.variable] = question.answerType;
 
         // check for sub-questions
         if (!_.isEmpty(question.answers)) {
           _.each(question.answers, (answer: AnswerModel) => {
+            // map follow-up questions to the option that triggered them
+            if (question.answerType === Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value) {
+              _.each(answer.additionalQuestions, (childQuestion: QuestionModel) => {
+                parentAnswerLabels[childQuestion.variable] = answer.label;
+              });
+            }
+
+            // check children
             determineTypes(answer.additionalQuestions);
           });
         }
@@ -203,8 +315,11 @@ export class QuestionModel {
         };
 
         // add parent object name
+        // - follow-up questions of a multiple answers question and matrix rows use the same label as the export header, so they're matched / displayed with the option / matrix they belong to
         if (!fieldsWithoutTokens[`${questionnaireParentKey}${variable}[]`]) {
-          fieldsWithoutTokens[`${questionnaireParentKey}${variable}[]`] = answerLabel;
+          fieldsWithoutTokens[`${questionnaireParentKey}${variable}[]`] = translate && answerLabel && parentAnswerLabels[trimmedVar] ?
+            `${translate(parentAnswerLabels[trimmedVar])} – ${translate(answerLabel)}` :
+            answerLabel;
         }
       });
     }

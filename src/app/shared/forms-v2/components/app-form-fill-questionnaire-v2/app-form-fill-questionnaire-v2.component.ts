@@ -43,7 +43,8 @@ enum FlattenType {
   QUESTION,
   ANSWER,
   ANSWER_MULTI_DATE,
-  CATEGORY
+  CATEGORY,
+  MATRIX_HEADER
 }
 
 /**
@@ -55,7 +56,8 @@ enum FlattenAnswerDrawType {
   TEXT,
   NUMBER,
   DATE,
-  FILE
+  FILE,
+  MATRIX_ROW
 }
 
 /**
@@ -103,10 +105,21 @@ interface IFlattenNodeAnswerDrawFile {
 }
 
 /**
+ * Flatten node answer draw - matrix row
+ * - each row is answered like a single answer question, and its answer is stored under the row variable
+ */
+interface IFlattenNodeAnswerDrawMatrixRow {
+  type: FlattenAnswerDrawType.MATRIX_ROW;
+  options: ILabelValuePairModel[];
+  question: QuestionModel;
+  gridColumns: string;
+}
+
+/**
  * Allowed types
  */
 type FlattenNodeAnswerDraw = IFlattenNodeAnswerDrawSingleSelect | IFlattenNodeAnswerDrawMultipleSelect | IFlattenNodeAnswerDrawText
-| IFlattenNodeAnswerDrawNumber | IFlattenNodeAnswerDrawDate | IFlattenNodeAnswerDrawFile;
+| IFlattenNodeAnswerDrawNumber | IFlattenNodeAnswerDrawDate | IFlattenNodeAnswerDrawFile | IFlattenNodeAnswerDrawMatrixRow;
 
 /**
  * Flatten node answer
@@ -162,6 +175,27 @@ interface IFlattenNodeQuestion {
   pendingAnswers: {
     [answerId: string]: true
   };
+
+  // translated label of the option that triggered this follow-up question
+  // - set only for follow-up questions of a multiple answers question, since more options (with their follow-up questions) can be selected at once
+  parentAnswerLabel?: string;
+
+  // matrix question rows (single answer questions)
+  matrixRowQuestions?: QuestionModel[];
+}
+
+/**
+ * Flatten node matrix header (matrix options)
+ */
+interface IFlattenNodeMatrixHeader {
+  // required
+  type: FlattenType.MATRIX_HEADER;
+  level: number;
+  parent: IFlattenNodeQuestion;
+  oneParentIsInactive: boolean;
+  options: ILabelValuePairModel[];
+  gridColumns: string;
+  collapsed: boolean;
 }
 
 /**
@@ -253,8 +287,8 @@ export class AppFormFillQuestionnaireV2Component
   @Output() errorsChanged = new EventEmitter<string>();
 
   // flattened questions
-  private _allFlattenedQuestions: (IFlattenNodeQuestion | IFlattenNodeAnswerMultiDate | IFlattenNodeAnswer | IFlattenNodeCategory)[] = [];
-  flattenedQuestions: (IFlattenNodeQuestion | IFlattenNodeAnswerMultiDate | IFlattenNodeAnswer | IFlattenNodeCategory)[] = [];
+  private _allFlattenedQuestions: (IFlattenNodeQuestion | IFlattenNodeAnswerMultiDate | IFlattenNodeAnswer | IFlattenNodeCategory | IFlattenNodeMatrixHeader)[] = [];
+  flattenedQuestions: (IFlattenNodeQuestion | IFlattenNodeAnswerMultiDate | IFlattenNodeAnswer | IFlattenNodeCategory | IFlattenNodeMatrixHeader)[] = [];
 
   // retrieve selected outbreak - since on create, view & modify select outbreak dropdown should be disabled
   private _selectedOutbreak: OutbreakModel = this.activatedRoute.snapshot.data.outbreak;
@@ -413,34 +447,42 @@ export class AppFormFillQuestionnaireV2Component
 
   /**
    * Flatten
+   * @returns next question number (used to continue numbering follow-up questions of multiple selected options)
    */
   private flatten(
-    accumulator: (IFlattenNodeQuestion | IFlattenNodeAnswerMultiDate | IFlattenNodeAnswer | IFlattenNodeCategory)[],
+    accumulator: (IFlattenNodeQuestion | IFlattenNodeAnswerMultiDate | IFlattenNodeAnswer | IFlattenNodeCategory | IFlattenNodeMatrixHeader)[],
     questions: QuestionModel[],
     level: number,
     parent: IFlattenNodeAnswer,
     oneParentIsInactive: boolean,
     answerParentIndex: number,
     noPrefix: string,
-    collapsed: boolean
-  ): void {
+    collapsed: boolean,
+    parentAnswerLabel?: string,
+    startNo: number = 1
+  ): number {
+    // question number
+    let no: number = startNo;
+
     // no questions ?
     if (
       !questions ||
       questions.length < 1
     ) {
-      return;
+      return no;
     }
 
     // go through each question
-    let no: number = 1;
     questions.forEach((question) => {
       // should we show inactive question ?
+      // - matrix answers are stored for each row
+      const hasValue = (variable: string): boolean => this.value[variable]?.length > 0 &&
+        !!this.value[variable][0].value;
       if (
         question.inactive && (
-          !this.value[question.variable] ||
-          this.value[question.variable].length < 1 ||
-          !this.value[question.variable][0].value
+          QuestionModel.isMatrix(question) ?
+            !QuestionModel.getMatrixRowQuestions(question).some((rowQuestion) => hasValue(rowQuestion.variable)) :
+            !hasValue(question.variable)
         )
       ) {
         // don't render it
@@ -478,14 +520,15 @@ export class AppFormFillQuestionnaireV2Component
         data: question,
         parent,
         oneParentIsInactive,
-        canCollapseOrExpand: question.answers?.length > 0,
+        canCollapseOrExpand: question.answers?.length > 0 || question.matrixRows?.length > 0,
         questionRow: accumulator.length,
         no: question.answerType !== Constants.ANSWER_TYPES.MARKUP.value ?
           `${noPrefix}${noPrefix ? '.' : ''}${no}` :
           undefined,
         collapsed,
         usedAnswers: [],
-        pendingAnswers: {}
+        pendingAnswers: {},
+        parentAnswerLabel
       };
 
       // add to list
@@ -601,10 +644,12 @@ export class AppFormFillQuestionnaireV2Component
                 // do we have data ?
                 if (item.value?.length > 0) {
                   // go through each multiple response
+                  // - follow-up questions of all selected options share the same number prefix, so continue numbering to keep numbers unique
+                  let childNo: number = 1;
                   item.value.forEach((answerValue: string) => {
                     if (answersWithQuestionsMap[answerValue]) {
                       // flatten children questions
-                      this.flatten(
+                      childNo = this.flatten(
                         accumulator,
                         answersWithQuestionsMap[answerValue].additionalQuestions,
                         flattenedAnswer.level + 1,
@@ -612,7 +657,9 @@ export class AppFormFillQuestionnaireV2Component
                         flattenedAnswer.oneParentIsInactive,
                         answerIndex,
                         `${flattenedQuestion.no}.${answerIndex + 1}`,
-                        collapsed || flattenedQuestion.data.collapsed
+                        collapsed || flattenedQuestion.data.collapsed,
+                        answersWithQuestionsMap[answerValue].label,
+                        childNo
                       );
                     }
                   });
@@ -889,6 +936,102 @@ export class AppFormFillQuestionnaireV2Component
           // finished
           break;
 
+        case Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value:
+          // translate options & rows
+          (question.answers || []).forEach((answer) => {
+            answer.label = answer.label ?
+              this.i18nService.instant(answer.label) :
+              answer.label;
+          });
+          (question.matrixRows || []).forEach((row) => {
+            row.text = row.text ?
+              this.i18nService.instant(row.text) :
+              row.text;
+          });
+
+          // rows are answered like single answer questions
+          flattenedQuestion.matrixRowQuestions = QuestionModel.getMatrixRowQuestions(question);
+
+          // nothing to render ?
+          if (
+            flattenedQuestion.matrixRowQuestions.length < 1 ||
+            !(question.answers?.length > 0)
+          ) {
+            break;
+          }
+
+          // map options
+          const matrixOptions: ILabelValuePairModel[] = question.answers.map((answer, localAnswerIndex) => ({
+            label: answer.label,
+            value: answer.value,
+            order: localAnswerIndex
+          }));
+
+          // header and rows share the same columns: row label, options, clear button
+          const gridColumns: string = `minmax(10rem, 2fr) repeat(${matrixOptions.length}, minmax(4.8rem, 1fr)) 3.2rem`;
+
+          // render
+          const renderMatrix = (answerIndex: number) => {
+            // header
+            accumulator.push({
+              type: FlattenType.MATRIX_HEADER,
+              level: flattenedQuestion.level + 1,
+              parent: flattenedQuestion,
+              oneParentIsInactive: question.inactive || flattenedQuestion.oneParentIsInactive,
+              options: matrixOptions,
+              gridColumns,
+              collapsed: collapsed || flattenedQuestion.data.collapsed
+            });
+
+            // rows
+            flattenedQuestion.matrixRowQuestions.forEach((rowQuestion) => {
+              // initialize value if necessary
+              if (!this.value[rowQuestion.variable]) {
+                this.value[rowQuestion.variable] = [];
+              }
+              while (this.value[rowQuestion.variable].length <= answerIndex) {
+                this.value[rowQuestion.variable].push({
+                  value: undefined
+                });
+              }
+
+              // if converted from multi to single we need to revert array
+              const item: IAnswerData = this.value[rowQuestion.variable][answerIndex];
+              if (Array.isArray(item.value)) {
+                item.value = item.value.length === 1 ?
+                  item.value[0] :
+                  undefined;
+              }
+
+              // flatten
+              accumulator.push({
+                type: FlattenType.ANSWER,
+                id: uuid(),
+                level: flattenedQuestion.level + 1,
+                parent: flattenedQuestion,
+                oneParentIsInactive: question.inactive || flattenedQuestion.oneParentIsInactive,
+                name: `${this.name}[${rowQuestion.variable}][${answerIndex}].value`,
+                index: answerIndex,
+                collapsed: collapsed || flattenedQuestion.data.collapsed,
+                definition: {
+                  type: FlattenAnswerDrawType.MATRIX_ROW,
+                  options: matrixOptions,
+                  question: rowQuestion,
+                  gridColumns
+                }
+              });
+            });
+
+            // used answer
+            flattenedQuestion.usedAnswers.push(answerIndex);
+          };
+
+          // matrix questions can't have multiple answers, but they can be follow-up questions of a multiple answer question
+          renderMatrix(level === 0 ? 0 : answerParentIndex);
+
+          // finished
+          break;
+
           // markup nothing to do
           // NOTHING
       }
@@ -899,6 +1042,9 @@ export class AppFormFillQuestionnaireV2Component
         false
       );
     });
+
+    // finished
+    return no;
   }
 
   /**
@@ -943,13 +1089,27 @@ export class AppFormFillQuestionnaireV2Component
    */
   private fillOutValuesForMultiAnswerQuestion(question: QuestionModel): void {
     // multi answer ?
-    if (!question.multiAnswer) {
+    // - matrix questions can't have multiple answers
+    if (
+      !question.multiAnswer ||
+      QuestionModel.isMatrix(question)
+    ) {
       return;
     }
 
     // add missing values
     // - try to map by date if answers already exist, maybe answer on index 2 should actually be answer 3 while on 2 we should put empty because a parent intermediary response was changed at a specific time
     const addMissingValues = (childQuestion: QuestionModel) => {
+      // matrix ? => answers are stored for each row
+      if (QuestionModel.isMatrix(childQuestion)) {
+        QuestionModel.getMatrixRowQuestions(childQuestion).forEach((rowQuestion) => {
+          addMissingValues(rowQuestion);
+        });
+
+        // finished
+        return;
+      }
+
       // must initialize ?
       if (!this.value[childQuestion.variable]) {
         this.value[childQuestion.variable] = [];
@@ -1038,6 +1198,16 @@ export class AppFormFillQuestionnaireV2Component
     // determine all variables for which we need to remove answers
     const variables: string[] = [];
     const determineVariables = (question: QuestionModel) => {
+      // matrix ? => answers are stored for each row
+      if (QuestionModel.isMatrix(question)) {
+        QuestionModel.getMatrixRowQuestions(question).forEach((rowQuestion) => {
+          variables.push(rowQuestion.variable);
+        });
+
+        // finished
+        return;
+      }
+
       // add to list
       variables.push(question.variable);
 
@@ -1186,44 +1356,56 @@ export class AppFormFillQuestionnaireV2Component
     // check all answers
     let isValid: boolean = true;
     const answers: IAnswerData[] = (this.value[flatQuestion.data.variable] || []);
-    for (let answerIndex = 0; answerIndex < flatQuestion.usedAnswers.length; answerIndex++) {
-      // retrieve answer
-      const answer: IAnswerData = answers[flatQuestion.usedAnswers[answerIndex]];
+    if (QuestionModel.isMatrix(flatQuestion.data)) {
+      // matrix ? => if required, each row must be answered
+      isValid = !flatQuestion.data.required ||
+        !flatQuestion.matrixRowQuestions?.length ||
+        !flatQuestion.data.answers?.length ||
+        flatQuestion.usedAnswers.every((answerIndex) => flatQuestion.matrixRowQuestions.every((rowQuestion) => {
+          const value = this.value[rowQuestion.variable]?.[answerIndex]?.value;
+          return !!value ||
+            value === 0;
+        }));
+    } else {
+      for (let answerIndex = 0; answerIndex < flatQuestion.usedAnswers.length; answerIndex++) {
+        // retrieve answer
+        const answer: IAnswerData = answers[flatQuestion.usedAnswers[answerIndex]];
 
-      // something went wrong
-      if (!answer) {
-        return;
-      }
+        // something went wrong
+        if (!answer) {
+          return;
+        }
 
-      // validate
-      if (
-        Object.keys(flatQuestion.pendingAnswers).length > 0 ||
-        (
-          flatQuestion.data.multiAnswer && (
-            answer.value ||
-            answer.value === 0
-          ) && (
-            flatQuestion.data.answerType !== Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value ||
-            answer.value.length > 0
-          ) &&
-          !answer.date
-        ) || (
-          flatQuestion.data.required && (
-            (
-              !answer.value &&
-              answer.value !== 0
-            ) || (
-              flatQuestion.data.answerType === Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value &&
-              answer.value.length < 1
+        // validate
+        if (
+          Object.keys(flatQuestion.pendingAnswers).length > 0 ||
+          (
+            flatQuestion.data.multiAnswer && (
+              answer.value ||
+              answer.value === 0
+            ) && (
+              flatQuestion.data.answerType !== Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value ||
+              answer.value.length > 0
+            ) &&
+            !answer.date
+          ) || (
+            flatQuestion.data.required && (
+              (
+                !answer.value &&
+                answer.value !== 0
+              ) || (
+                flatQuestion.data.answerType === Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value &&
+                answer.value.length < 1
+              )
             )
           )
-        )
-      ) {
-        // not valid
-        isValid = false;
+        ) {
+          // not valid
+          isValid = false;
 
-        // stop
-        break;
+          // stop
+          break;
+        }
       }
     }
 
@@ -1292,6 +1474,22 @@ export class AppFormFillQuestionnaireV2Component
 
     // make dirty
     this.onChange(this.value);
+  }
+
+  /**
+   * Clear matrix row answer
+   */
+  clearMatrixRowValue(item: IFlattenNodeAnswer): void {
+    // nothing to do ?
+    if (item.definition.type !== FlattenAnswerDrawType.MATRIX_ROW) {
+      return;
+    }
+
+    // clear
+    this.value[item.definition.question.variable][item.index].value = undefined;
+
+    // validate & make dirty
+    this.onChangeValue(item);
   }
 
   /**

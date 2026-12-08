@@ -1231,15 +1231,35 @@ export class DialogV2Service {
     const addQuestion = (
       question: QuestionModel,
       prefixOrder: string,
-      multiAnswerParent: boolean
+      multiAnswerParent: boolean,
+      parentAnswerLabel?: string
     ) => {
       // add question to list
+      // - follow-up questions of a multiple answers question are prefixed with the option that triggered them
       const orderLabel: string = (
         prefixOrder ?
           (prefixOrder + '.') :
           ''
       ) + question.order;
-      const label: string = `${orderLabel} ${this.i18nService.instant(question.text)}`;
+
+      // matrix ? => each row can be filtered like a single answer question (prefixed with the matrix text)
+      if (QuestionModel.isMatrix(question)) {
+        QuestionModel.getMatrixRowQuestions(question).forEach((rowQuestion: QuestionModel, index: number) => {
+          rowQuestion.order = index + 1;
+          addQuestion(
+            rowQuestion,
+            orderLabel,
+            multiAnswerParent,
+            question.text
+          );
+        });
+
+        // finished
+        return;
+      }
+      const label: string = parentAnswerLabel ?
+        `${orderLabel} ${this.i18nService.instant(parentAnswerLabel)} – ${this.i18nService.instant(question.text)}` :
+        `${orderLabel} ${this.i18nService.instant(question.text)}`;
 
       // create option
       const options = {
@@ -1276,7 +1296,10 @@ export class DialogV2Service {
                 addQuestion(
                   childQuestion,
                   orderLabel,
-                  multiAnswerParent
+                  multiAnswerParent,
+                  question.answerType === Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value ?
+                    answer.label :
+                    undefined
                 );
               });
           }

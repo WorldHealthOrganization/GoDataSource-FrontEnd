@@ -134,6 +134,14 @@
         }
       }
 
+      .gd-form-edit-questionnaire-v2-item-question-content-warning {
+        cursor: help;
+        flex-shrink: 0;
+        height: 2rem;
+        margin-left: 0.8rem;
+        width: 2rem;
+      }
+
       .gd-form-edit-questionnaire-v2-item-question-content-icons-labels {
         margin-left: 0.8rem;
         white-space: nowrap;
@@ -237,6 +245,14 @@
         @include breakpoint('lt-md') {
           max-width: 100%;
         }
+      }
+
+      .gd-form-edit-questionnaire-v2-item-matrix-row-variable {
+        color: var(--gd-secondary);
+        font-family: monospace;
+        font-size: 1.2rem;
+        margin-left: 0.8rem;
+        white-space: nowrap;
       }
 
       .gd-form-edit-questionnaire-v2-item-answer-content-icons {

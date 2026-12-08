@@ -91,6 +91,10 @@
         max-height: 4.2rem;
         overflow: hidden;
         padding-left: 0.8rem;
+
+        .gd-form-fill-questionnaire-v2-list-item-question-content-title-parent-answer {
+          font-weight: bold;
+        }
       }
 
       .gd-form-fill-questionnaire-v2-list-item-question-content-required {
@@ -206,6 +210,61 @@
     }
   }
 
+  /* Matrix - header (options) and rows share the same grid columns */
+  .gd-form-fill-questionnaire-v2-list-item-answer-matrix {
+    align-items: center;
+    column-gap: 0.8rem;
+    display: grid;
+    height: 100%;
+    .gd-form-fill-questionnaire-v2-list-item-answer-matrix-label,
+    .gd-form-fill-questionnaire-v2-list-item-answer-matrix-option {
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      display: -webkit-box;
+      display: -moz-box;
+      max-height: 4.2rem;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .gd-form-fill-questionnaire-v2-list-item-answer-matrix-label {
+      padding-left: 0.8rem;
+    }
+    .gd-form-fill-questionnaire-v2-list-item-answer-matrix-option {
+      color: var(--gd-secondary);
+      font-size: 1.2rem;
+      font-weight: 700;
+      text-align: center;
+    }
+    .gd-form-fill-questionnaire-v2-list-item-answer-matrix-cell {
+      @include flex(flex);
+      @include flex_align_items(center);
+      justify-content: center;
+      .mat-radio-button {
+        .mat-radio-label {
+          margin: 0;
+        }
+      }
+      > .mat-icon {
+        color: rgba(var(--gd-secondary-rgb), 0.5);
+        &.gd-form-fill-questionnaire-v2-list-item-answer-matrix-cell-selected {
+          color: var(--gd-primary);
+        }
+      }
+      .mat-icon-button {
+        font-size: 1.6rem;
+        height: 2.4rem;
+        min-width: 2.4rem;
+        padding: 0.4rem;
+        width: 2.4rem;
+        .mat-icon {
+          font-size: 1.6rem;
+          height: 1.6rem;
+          line-height: 1.6rem;
+          width: 1.6rem;
+        }
+      }
+    }
+  }
   .gd-form-fill-questionnaire-v2-list-item-answer-multi-date {
     height: 100%;
     padding-right: 1.6rem;

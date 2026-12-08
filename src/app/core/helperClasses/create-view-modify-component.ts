@@ -299,6 +299,12 @@ export abstract class CreateViewModifyComponent<T>
     // initialize advanced filters
     this.initializeExpandListAdvancedFilters();
 
+    // remove previous listener - data can be re-initialized (record switch / refresh after save)
+    if (this._clickListener) {
+      this._clickListener();
+      this._clickListener = undefined;
+    }
+
     // listen for href clicks
     this._clickListener = this.renderer2.listen(
       document,
@@ -363,6 +369,13 @@ export abstract class CreateViewModifyComponent<T>
     this.getData(
       this.retrieveItem(record)
     );
+  }
+
+  /**
+   * Reload current record from the server (e.g. after an intermediate save, so itemData isn't stale)
+   */
+  protected refreshItemData(): void {
+    this.expandListChangeRecord(this.itemData);
   }
 
   /**

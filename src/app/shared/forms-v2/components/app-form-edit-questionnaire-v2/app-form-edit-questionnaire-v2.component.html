@@ -122,6 +122,13 @@
               <span
                 class="gd-form-edit-questionnaire-v2-item-question-content-title">{{item.data.text}}</span>
 
+              <!-- Matrix without rows / options -->
+              <mat-icon
+                *ngIf="item.incompleteMatrix"
+                class="gd-form-edit-questionnaire-v2-item-question-content-warning"
+                color="warn"
+                [matTooltip]="'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_WARNING_INCOMPLETE' | translate">warning</mat-icon>
+
               <!-- Icons -->
               <span
                 *ngIf="renderMode === RenderMode.MEDIUM"
@@ -193,12 +200,23 @@
               class="gd-form-edit-questionnaire-v2-item-question-buttons"
               fxGrow="0">
 
+              <!-- Add matrix row -->
+              <button
+                *ngIf="!viewOnly && item.data.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value"
+                type="button"
+                mat-icon-button
+                [matTooltip]="'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_BUTTON_ADD_NEW' | translate"
+                (click)="addMatrixRow(item.data)">
+                <mat-icon>table_rows</mat-icon>
+              </button>
+
               <!-- Add answer -->
+              <!-- - matrix answers are the options (columns) shared by all rows -->
               <button
                 *ngIf="!viewOnly && item.canHaveChildren"
                 type="button"
                 mat-icon-button
-                [matTooltip]="'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_ANSWER_BUTTON_ADD_NEW' | translate"
+                [matTooltip]="(item.data.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value ? 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_OPTION_BUTTON_ADD_NEW' : 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_ANSWER_BUTTON_ADD_NEW') | translate"
                 (click)="addAnswer(item.data)">
                 <mat-icon>playlist_add</mat-icon>
               </button>
@@ -301,8 +319,9 @@
               fxGrow="0">
 
               <!-- Add question -->
+              <!-- - matrix options can't have follow-up questions -->
               <button
-                *ngIf="!viewOnly"
+                *ngIf="!viewOnly && item.canHaveChildren"
                 type="button"
                 mat-icon-button
                 [matTooltip]="'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_BUTTON_ADD_NEW' | translate"
@@ -330,6 +349,73 @@
               </button>
 
               <!-- Delete answer -->
+              <button
+                *ngIf="!viewOnly"
+                type="button"
+                mat-icon-button
+                color="warn"
+                [matTooltip]="'LNG_COMMON_BUTTON_DELETE' | translate"
+                (click)="deleteItem(item)">
+                <mat-icon>delete</mat-icon>
+              </button>
+
+            </div>
+
+          </div>
+
+          <!-- Matrix row -->
+          <div
+            *ngSwitchCase="FlattenType.MATRIX_ROW"
+            class="gd-form-edit-questionnaire-v2-item-answer gd-form-edit-questionnaire-v2-item-matrix-row"
+            fxLayout="row" fxLayoutAlign="none center">
+
+            <!-- Collapse / Expand -->
+            <!-- append padding and remove icon -->
+            <mat-icon
+              style="visibility: hidden">expand_more</mat-icon>
+
+            <!-- Sort -->
+            <mat-icon
+              *ngIf="!viewOnly"
+              cdkDragHandle
+              (mousedown)="notInvalidDragZone()"
+              (touchstart)="notInvalidDragZone()">drag_indicator</mat-icon>
+
+            <!-- Type -->
+            <mat-icon
+              fxGrow="0">table_rows</mat-icon>
+
+            <!-- Label & variable -->
+            <div
+              class="gd-form-edit-questionnaire-v2-item-answer-content"
+              fxFlex>
+
+              <!-- Label -->
+              <span
+                class="gd-form-edit-questionnaire-v2-item-answer-content-title">{{item.data.text}}</span>
+
+              <!-- Variable -->
+              <span
+                *ngIf="renderMode !== RenderMode.SMALL"
+                class="gd-form-edit-questionnaire-v2-item-matrix-row-variable">{{item.data.variable}}</span>
+
+            </div>
+
+            <!-- Buttons -->
+            <div
+              class="gd-form-edit-questionnaire-v2-item-answer-buttons"
+              fxGrow="0">
+
+              <!-- Edit row -->
+              <button
+                type="button"
+                mat-icon-button
+                [matTooltip]="(viewOnly ? 'LNG_COMMON_BUTTON_VIEW' : 'LNG_COMMON_BUTTON_UPDATE') | translate"
+                (click)="viewEditMatrixRow(item.data, item.parent.data)">
+                <mat-icon>{{viewOnly ? 'visibility' : 'edit'}}</mat-icon>
+              </button>
+
+              <!-- Delete row -->
               <button
                 *ngIf="!viewOnly"
                 type="button"
@@ -455,6 +541,13 @@
         class="gd-form-edit-questionnaire-v2-legend-items-item">
         <mat-icon>playlist_add</mat-icon>
         <span>{{'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_ANSWER_BUTTON_ADD_NEW' | translate}}</span>
+      </div>
+
+      <!-- Matrix rows -->
+      <div
+        class="gd-form-edit-questionnaire-v2-legend-items-item">
+        <mat-icon>table_rows</mat-icon>
+        <span>{{(viewOnly ? 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_LABEL' : 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_BUTTON_ADD_NEW') | translate}}</span>
       </div>
 
       <!-- Edit -->

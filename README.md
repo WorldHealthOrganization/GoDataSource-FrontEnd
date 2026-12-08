@@ -6,7 +6,7 @@ This project uses Angular cli version 14.2.12 and Angular v14.3.0.
 
 ### Pre-Requisites
 
-Install Node.js v16.18.1 and compatible npm on your machine (https://nodejs.org/download/).
+Install Node.js 24 LTS (24.11.0 or newer) and the npm version bundled with it on your machine (https://nodejs.org/download/).
 
 Install git on your machine
 - For Ubuntu:

@@ -39,6 +39,7 @@ import { OutbreakAndOutbreakTemplateHelperService } from '../../../../core/servi
 import { PersonAndRelatedHelperService } from '../../../../core/services/helper/person-and-related-helper.service';
 import { RequestQueryBuilder } from '../../../../core/helperClasses/request-query-builder';
 import { LocalizationHelper } from '../../../../core/helperClasses/localization-helper';
+import { QuestionModel } from '../../../../core/models/question.model';
 
 /**
  * Component
@@ -522,6 +523,19 @@ export class FollowUpCreateViewModifyComponent extends CreateViewModifyComponent
   }
 
   /**
+   * Determine the follow-up questionnaire template that applies to this follow-up
+   * - on create, createdAs isn't set yet (model defaults it to contact), so rely on the person type
+   */
+  private getQuestionnaireTemplate(): QuestionModel[] {
+    const personType: string = this.isCreate ?
+      this._entityData?.type :
+      this.itemData.createdAs;
+    return personType === EntityType.CASE ?
+      this.selectedOutbreak.caseFollowUpTemplate :
+      this.selectedOutbreak.contactFollowUpTemplate;
+  }
+
+  /**
    * Initialize tabs - Questionnaire
    */
   private initializeTabsQuestionnaire(): ICreateViewModifyV2TabTable {
@@ -533,9 +547,7 @@ export class FollowUpCreateViewModifyComponent extends CreateViewModifyComponent
       definition: {
         type: CreateViewModifyV2TabInputType.TAB_TABLE_FILL_QUESTIONNAIRE,
         name: 'questionnaireAnswers',
-        questionnaire: this.itemData.createdAs === EntityType.CASE ?
-          this.selectedOutbreak.caseFollowUpTemplate :
-          this.selectedOutbreak.contactFollowUpTemplate,
+        questionnaire: this.getQuestionnaireTemplate(),
         value: {
           get: () => this.itemData.questionnaireAnswers,
           set: (value) => {
@@ -552,7 +564,7 @@ export class FollowUpCreateViewModifyComponent extends CreateViewModifyComponent
       invalidHTMLSuffix: () => {
         return errors;
       },
-      visible: () => this.selectedOutbreak.contactFollowUpTemplate?.length > 0
+      visible: () => this.getQuestionnaireTemplate()?.length > 0
     };
   }
 

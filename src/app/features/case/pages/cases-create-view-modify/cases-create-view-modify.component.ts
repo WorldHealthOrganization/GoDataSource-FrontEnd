@@ -450,12 +450,20 @@ export class CasesCreateViewModifyComponent extends CreateViewModifyComponent<Ca
         data: CaseModel,
         extraQueryParams: Params
       ) => {
-        // redirect to view
+        // intermediate save - stay on the form in modify mode & reload saved data
+        if (this.isModify) {
+          this.refreshItemData();
+          return;
+        }
+
+        // after create keep the record open for editing (view if user can't modify)
         this.router.navigate(
           [
             '/cases',
             data.id,
-            'view'
+            CaseModel.canModify(this.authUser) ?
+              'modify' :
+              'view'
           ], {
             queryParams: extraQueryParams
           }

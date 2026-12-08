@@ -58,18 +58,21 @@
                 class="gd-form-fill-questionnaire-v2-list-item-question-content-number">{{item.no}}.</span>
 
               <!-- Label -->
+              <!-- follow-up question of a multiple answers question => prefix with the option that triggered it -->
               <span
-                class="gd-form-fill-questionnaire-v2-list-item-question-content-title">{{item.data.text}}</span>
+                class="gd-form-fill-questionnaire-v2-list-item-question-content-title"><span
+                  *ngIf="item.parentAnswerLabel"
+                  class="gd-form-fill-questionnaire-v2-list-item-question-content-title-parent-answer">{{item.parentAnswerLabel}} – </span>{{item.data.text}}</span>
 
               <!-- Required ? -->
               <span
-                *ngIf="item.data.required && item.data.answerType === Constants.ANSWER_TYPES.FILE_UPLOAD.value"
+                *ngIf="item.data.required && (item.data.answerType === Constants.ANSWER_TYPES.FILE_UPLOAD.value || item.data.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value)"
                 class="gd-form-fill-questionnaire-v2-list-item-question-content-required">*</span>
             </div>
 
             <!-- Buttons -->
             <div
-              *ngIf="!viewOnly && item.data.multiAnswer && !item.data.inactive"
+              *ngIf="!viewOnly && item.data.multiAnswer && !item.data.inactive && item.data.answerType !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value"
               class="gd-form-fill-questionnaire-v2-list-item-question-buttons"
               fxGrow="0">
 
@@ -82,6 +85,37 @@
                 <mat-icon>playlist_add</mat-icon>
               </button>
 
+            </div>
+
+          </div>
+
+          <!-- MATRIX HEADER (options) -->
+          <div
+            *ngSwitchCase="FlattenType.MATRIX_HEADER"
+            class="gd-form-fill-questionnaire-v2-list-item-answer gd-form-fill-questionnaire-v2-list-item-matrix-header"
+            fxLayout="row" fxLayoutAlign="none center">
+
+            <!-- Collapse / Expand -->
+            <!-- append padding and remove icon -->
+            <mat-icon
+              style="visibility: hidden">expand_more</mat-icon>
+
+            <!-- No -->
+            <span
+              *ngIf="!!item.parent.no && (hideQuestionNumbers === undefined || !hideQuestionNumbers())"
+              class="gd-form-fill-questionnaire-v2-list-item-answer-number"
+              style="visibility: hidden">{{item.parent.no}}.</span>
+
+            <!-- Options -->
+            <div
+              class="gd-form-fill-questionnaire-v2-list-item-answer-matrix"
+              [style.gridTemplateColumns]="item.gridColumns">
+              <div></div>
+              <div
+                *ngFor="let option of item.options"
+                class="gd-form-fill-questionnaire-v2-list-item-answer-matrix-option"
+                [matTooltip]="option.label">{{option.label}}</div>
+              <div></div>
             </div>
 
           </div>
@@ -223,6 +257,72 @@
                 [viewOnly]="viewOnly"
                 [required]="item.parent.data.required"
                 (ngModelChange)="onChangeValue(item)"></app-form-date-v2>
+
+              <!-- Matrix row -->
+              <ng-container
+                *ngSwitchCase="FlattenAnswerDrawType.MATRIX_ROW">
+
+                <!-- View -->
+                <div
+                  *ngIf="viewOnly; else editMatrixRow"
+                  class="gd-form-fill-questionnaire-v2-list-item-answer-matrix"
+                  [style.gridTemplateColumns]="item.definition.gridColumns">
+                  <div
+                    class="gd-form-fill-questionnaire-v2-list-item-answer-matrix-label"
+                    [matTooltip]="item.definition.question.text">{{item.definition.question.text}}</div>
+                  <div
+                    *ngFor="let option of item.definition.options"
+                    class="gd-form-fill-questionnaire-v2-list-item-answer-matrix-cell">
+                    <mat-icon
+                      [class.gd-form-fill-questionnaire-v2-list-item-answer-matrix-cell-selected]="value[item.definition.question.variable][item.index].value === option.value"
+                      [attr.aria-label]="option.label">{{value[item.definition.question.variable][item.index].value === option.value ? 'radio_button_checked' : 'radio_button_unchecked'}}</mat-icon>
+                  </div>
+                  <div></div>
+                </div>
+
+                <!-- Modify -->
+                <ng-template
+                  #editMatrixRow>
+                  <mat-radio-group
+                    class="gd-form-fill-questionnaire-v2-list-item-answer-matrix"
+                    [style.gridTemplateColumns]="item.definition.gridColumns"
+                    [(ngModel)]="value[item.definition.question.variable][item.index].value"
+                    [name]="item.name"
+                    [attr.aria-label]="item.definition.question.text"
+                    (ngModelChange)="onChangeValue(item)">
+
+                    <!-- Row -->
+                    <div
+                      class="gd-form-fill-questionnaire-v2-list-item-answer-matrix-label"
+                      [matTooltip]="item.definition.question.text">{{item.definition.question.text}}</div>
+
+                    <!-- Options -->
+                    <div
+                      *ngFor="let option of item.definition.options"
+                      class="gd-form-fill-questionnaire-v2-list-item-answer-matrix-cell">
+                      <mat-radio-button
+                        color="primary"
+                        [value]="option.value"
+                        [aria-label]="item.definition.question.text + ' – ' + option.label"></mat-radio-button>
+                    </div>
+
+                    <!-- Clear -->
+                    <div
+                      class="gd-form-fill-questionnaire-v2-list-item-answer-matrix-cell">
+                      <button
+                        *ngIf="value[item.definition.question.variable][item.index].value || value[item.definition.question.variable][item.index].value === 0"
+                        type="button"
+                        mat-icon-button
+                        [matTooltip]="'LNG_QUESTIONNAIRE_BUTTON_CLEAR_ANSWER' | translate"
+                        (click)="clearMatrixRowValue(item)">
+                        <mat-icon>close</mat-icon>
+                      </button>
+                    </div>
+
+                  </mat-radio-group>
+                </ng-template>
+
+              </ng-container>
 
               <!-- File -->
               <div

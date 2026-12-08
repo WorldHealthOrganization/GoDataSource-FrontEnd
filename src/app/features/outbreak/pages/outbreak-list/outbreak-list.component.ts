@@ -11,7 +11,7 @@ import { ReferenceDataEntryModel } from '../../../../core/models/reference-data.
 import { I18nService } from '../../../../core/services/helper/i18n.service';
 import { ActivatedRoute, Router } from '@angular/router';
 import { catchError, map, switchMap, takeUntil } from 'rxjs/operators';
-import { AnswerModel, QuestionModel } from '../../../../core/models/question.model';
+import { AnswerModel, MatrixRowModel, QuestionModel } from '../../../../core/models/question.model';
 import { ListHelperService } from '../../../../core/services/helper/list-helper.service';
 import { ToastV2Service } from '../../../../core/services/helper/toast-v2.service';
 import { IV2Column, IV2ColumnPinned, V2ColumnFormat } from '../../../../shared/components-v2/app-list-table-v2/models/column.model';
@@ -410,6 +410,11 @@ export class OutbreakListComponent extends ListComponent<OutbreakModel, IV2Colum
                         _.each(questions, (question: QuestionModel) => {
                           // translate question
                           question.text = this.i18nService.instant(question.text);
+
+                          // translate matrix rows
+                          _.each(question.matrixRows, (row: MatrixRowModel) => {
+                            row.text = this.i18nService.instant(row.text);
+                          });
 
                           // translate answers & sub questions
                           _.each(question.answers, (answer: AnswerModel) => {

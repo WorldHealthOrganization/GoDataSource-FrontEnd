@@ -154,6 +154,18 @@ export class ImportableFileModel {
   }
 
   /**
+     * Retrieve question variable from a questionnaire answer path
+     * @param path e.g. "questionnaireAnswers.FEVER_OTHER[]"
+     * @returns {string | null} e.g. "FEVER_OTHER", or null if path isn't a questionnaire answer
+     */
+  static getQuestionnaireVariable(path: string): string | null {
+    const match = /^questionnaireAnswers\.([^.]+)\[]$/.exec(path || '');
+    return match ?
+      match[1].replace('_____A', '') :
+      null;
+  }
+
+  /**
      * Constructor
      */
   constructor(
@@ -189,7 +201,8 @@ export class ImportableFileModel {
         [propertyPath: string]: IModelArrayProperties
       },
       fileType: ImportDataExtension,
-      extraDataUsedToFormat: any
+      extraDataUsedToFormat: any,
+      translate?: (token: string) => string
     ) => void,
     selectedOutbreak: OutbreakModel
   ) {
@@ -224,7 +237,8 @@ export class ImportableFileModel {
         this.suggestedFieldMapping,
         this.modelArrayProperties,
         fileType,
-        extraDataUsedToFormatData
+        extraDataUsedToFormatData,
+        translate
       );
     }
 
@@ -311,6 +325,15 @@ export class ImportableFileModel {
         // add child options
         let parentTokenLabel: string = fieldsWithoutTokens[impLVPair.value] ? fieldsWithoutTokens[impLVPair.value] : '';
         parentTokenLabel = parentTokenLabel ? translate(parentTokenLabel) : parentTokenLabel;
+
+        // question texts aren't unique (e.g. "Please specify"), so show the question variable too
+        const questionVariable: string = ImportableFileModel.getQuestionnaireVariable(impLVPair.value);
+        if (questionVariable) {
+          parentTokenLabel = parentTokenLabel ?
+            `${parentTokenLabel} [${questionVariable}]` :
+            questionVariable;
+        }
+
         labelPrefix += parentTokenLabel ? parentTokenLabel + ' => ' : '';
         _.each(impLVPair.label, (token: string, prop: string) => {
           // //fieldsWithoutTokens

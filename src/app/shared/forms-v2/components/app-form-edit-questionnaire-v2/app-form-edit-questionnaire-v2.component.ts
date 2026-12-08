@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, forwardRef, Host, HostListener, Input, OnDestroy, Optional, SkipSelf, ViewChild, ViewEncapsulation } from '@angular/core';
 import { ControlContainer, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { AppFormBaseV2 } from '../../core/app-form-base-v2';
-import { AnswerModel, QuestionModel } from '../../../../core/models/question.model';
+import { AnswerModel, MatrixRowModel, QuestionModel } from '../../../../core/models/question.model';
 import { Constants } from '../../../../core/models/constants';
 import { CdkDrag, CdkDragDrop, CdkDragStart, CdkDropList, moveItemInArray } from '@angular/cdk/drag-drop';
 import { CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
@@ -34,7 +34,8 @@ import { OutbreakTemplateModel } from '../../../../core/models/outbreak-template
  */
 enum FlattenType {
   QUESTION,
-  ANSWER
+  ANSWER,
+  MATRIX_ROW
 }
 
 /**
@@ -46,7 +47,7 @@ interface IFlattenNode {
   type: FlattenType;
   level: number;
   canHaveChildren: boolean;
-  data: QuestionModel | AnswerModel;
+  data: QuestionModel | AnswerModel | MatrixRowModel;
   parent: IFlattenNode;
   parents: {
     [id: string]: true
@@ -55,10 +56,13 @@ interface IFlattenNode {
   children: IFlattenNode[];
   nonFLat: {
     index: number,
-    array: (QuestionModel | AnswerModel)[]
+    array: (QuestionModel | AnswerModel | MatrixRowModel)[]
   };
   canCollapseOrExpand: boolean;
   no: string;
+
+  // matrix question without rows or options
+  incompleteMatrix?: boolean;
 }
 
 @Component({
@@ -131,7 +135,9 @@ export class AppFormEditQuestionnaireV2Component
       this.maxBufferPx = this.cdkViewport.measureScrollOffset() + this.bufferToRender;
 
       // check if allowed
-      return drag.data.parent === this.flattenedQuestions[index + scrollIndex].parent;
+      // - matrix rows and options have the same parent, but they can't be mixed
+      return drag.data.parent === this.flattenedQuestions[index + scrollIndex].parent &&
+        drag.data.type === this.flattenedQuestions[index + scrollIndex].type;
     };
 
   /**
@@ -185,6 +191,13 @@ export class AppFormEditQuestionnaireV2Component
         question.text = question.text ?
           this.i18nService.instant(question.text) :
           question.text;
+
+        // translate matrix rows
+        (question.matrixRows || []).forEach((row) => {
+          row.text = row.text ?
+            this.i18nService.instant(row.text) :
+            row.text;
+        });
 
         // translate answers
         (question.answers || []).forEach((answer) => {
@@ -391,12 +404,15 @@ export class AppFormEditQuestionnaireV2Component
       question.order = questionIndex;
 
       // flatten
+      // - matrix questions have rows and options (answers), but options can't have follow-up questions
+      const isMatrix: boolean = QuestionModel.isMatrix(question);
       const flattenedQuestion: IFlattenNode = {
         id: uuid(),
         type: FlattenType.QUESTION,
         level,
         canHaveChildren: question.answerType === Constants.ANSWER_TYPES.SINGLE_SELECTION.value ||
-          question.answerType === Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value,
+          question.answerType === Constants.ANSWER_TYPES.MULTIPLE_OPTIONS.value ||
+          isMatrix,
         data: question,
         parent,
         parents,
@@ -406,10 +422,17 @@ export class AppFormEditQuestionnaireV2Component
           index: questionIndex,
           array: questions
         },
-        canCollapseOrExpand: question.answers?.length > 0,
+        canCollapseOrExpand: question.answers?.length > 0 || (
+          isMatrix &&
+          question.matrixRows?.length > 0
+        ),
         no: question.answerType !== Constants.ANSWER_TYPES.MARKUP.value ?
           `${noPrefix}${noPrefix ? '.' : ''}${no}` :
-          undefined
+          undefined,
+        incompleteMatrix: isMatrix && (
+          !question.matrixRows?.length ||
+          !question.answers?.length
+        )
       };
 
       // add to list
@@ -423,6 +446,42 @@ export class AppFormEditQuestionnaireV2Component
       // add to children list
       if (parent) {
         parent.children.push(flattenedQuestion);
+      }
+
+      // attach matrix rows if we have any
+      if (
+        isMatrix &&
+        !question.collapsed
+      ) {
+        (question.matrixRows || []).forEach((row, rowIndex) => {
+          // flatten
+          const flattenedRow: IFlattenNode = {
+            id: uuid(),
+            type: FlattenType.MATRIX_ROW,
+            level: flattenedQuestion.level + 1,
+            canHaveChildren: false,
+            data: row,
+            parent: flattenedQuestion,
+            parents: {
+              ...flattenedQuestion.parents,
+              [flattenedQuestion.id]: true
+            },
+            oneParentIsInactive: question.inactive || flattenedQuestion.oneParentIsInactive,
+            children: [],
+            nonFLat: {
+              index: rowIndex,
+              array: question.matrixRows
+            },
+            canCollapseOrExpand: false,
+            no: null
+          };
+
+          // add to list
+          this.flattenedQuestions.push(flattenedRow);
+
+          // add to children list
+          flattenedQuestion.children.push(flattenedRow);
+        });
       }
 
       // attach answers if we have any
@@ -439,7 +498,7 @@ export class AppFormEditQuestionnaireV2Component
             id: uuid(),
             type: FlattenType.ANSWER,
             level: flattenedQuestion.level + 1,
-            canHaveChildren: true,
+            canHaveChildren: !isMatrix,
             data: answer,
             parent: flattenedQuestion,
             parents: {
@@ -452,7 +511,7 @@ export class AppFormEditQuestionnaireV2Component
               index: answerIndex,
               array: question.answers
             },
-            canCollapseOrExpand: answer.additionalQuestions?.length > 0,
+            canCollapseOrExpand: !isMatrix && answer.additionalQuestions?.length > 0,
             no: null
           };
 
@@ -497,7 +556,7 @@ export class AppFormEditQuestionnaireV2Component
   /**
    * Make sure our item is visible
    */
-  private scrollToItem(scrollToItem: QuestionModel | AnswerModel): void {
+  private scrollToItem(scrollToItem: QuestionModel | AnswerModel | MatrixRowModel): void {
     // stop previous
     this.stopScrollToItemTimer();
 
@@ -556,6 +615,15 @@ export class AppFormEditQuestionnaireV2Component
 
         // add variable
         usedQuestionVariables[question.variable.toLowerCase()] = true;
+
+        // matrix rows variables are unique in the questionnaire too
+        if (QuestionModel.isMatrix(question)) {
+          (question.matrixRows || []).forEach((row) => {
+            if (row.variable) {
+              usedQuestionVariables[row.variable.toLowerCase()] = true;
+            }
+          });
+        }
 
         // go through answers
         if (question.answers?.length > 0) {
@@ -628,7 +696,8 @@ export class AppFormEditQuestionnaireV2Component
           name: 'answersDisplay',
           placeholder: 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_FIELD_LABEL_ANSWERS_DISPLAY',
           value: modifyQuestion.answersDisplay,
-          visible: () => modifyQuestion.answerType !== Constants.ANSWER_TYPES.MARKUP.value
+          visible: () => modifyQuestion.answerType !== Constants.ANSWER_TYPES.MARKUP.value &&
+            modifyQuestion.answerType !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value
         },
 
         // inactive
@@ -660,7 +729,9 @@ export class AppFormEditQuestionnaireV2Component
           value: modifyQuestion.multiAnswer ?
             'LNG_COMMON_LABEL_YES' :
             'LNG_COMMON_LABEL_NO',
-          visible: () => !parent && modifyQuestion.answerType !== Constants.ANSWER_TYPES.MARKUP.value
+          visible: () => !parent &&
+            modifyQuestion.answerType !== Constants.ANSWER_TYPES.MARKUP.value &&
+            modifyQuestion.answerType !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value
         }
       );
     } else {
@@ -701,7 +772,9 @@ export class AppFormEditQuestionnaireV2Component
           value: modifyQuestion ?
             modifyQuestion.answerType :
             '',
-          options: (this.activatedRoute.snapshot.data.questionnaireAnswerType as IResolverV2ResponseModel<ILabelValuePairModel>).options,
+          // matrix options can't have follow-up questions, so a question with follow-up questions can't be converted to a matrix
+          options: (this.activatedRoute.snapshot.data.questionnaireAnswerType as IResolverV2ResponseModel<ILabelValuePairModel>).options
+            .filter((option) => option.value !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value || !modifyQuestion?.answers?.some((answer) => answer.additionalQuestions?.length > 0)),
           validators: {
             required: () => true
           }
@@ -752,10 +825,12 @@ export class AppFormEditQuestionnaireV2Component
         },
 
         // answer display
+        // - matrix options are always displayed as columns
         {
           type: V2SideDialogConfigInputType.DIVIDER,
           placeholder: 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_FIELD_LABEL_ANSWERS_DISPLAY',
-          visible: (data) => (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MARKUP.value
+          visible: (data) => (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MARKUP.value &&
+            (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value
         },
         {
           type: V2SideDialogConfigInputType.TOGGLE,
@@ -764,7 +839,8 @@ export class AppFormEditQuestionnaireV2Component
             modifyQuestion.answersDisplay :
             Constants.ANSWERS_DISPLAY.VERTICAL.value,
           options: (this.activatedRoute.snapshot.data.questionnaireAnswerDisplay as IResolverV2ResponseModel<ILabelValuePairModel>).options,
-          visible: (data) => (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MARKUP.value
+          visible: (data) => (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MARKUP.value &&
+            (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value
         },
 
         // inactive & required & multi answer
@@ -802,7 +878,10 @@ export class AppFormEditQuestionnaireV2Component
               value: modifyQuestion ?
                 modifyQuestion.multiAnswer :
                 false,
-              visible: (data) => !parent && (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MARKUP.value
+              // - matrix questions can't have multiple answers
+              visible: (data) => !parent &&
+                (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MARKUP.value &&
+                (data.map.answerType as IV2SideDialogConfigInputSingleDropdown).value !== Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value
             }
           ]
         }
@@ -868,6 +947,11 @@ export class AppFormEditQuestionnaireV2Component
           ) :
           formData.variable;
 
+        // matrix questions can't have multiple answers
+        if (formData.answerType === Constants.ANSWER_TYPES.MATRIX_SINGLE_SELECTION.value) {
+          formData.multiAnswer = false;
+        }
+
         // add / update question
         if (add) {
           // create question
@@ -904,6 +988,11 @@ export class AppFormEditQuestionnaireV2Component
           modifyQuestion.inactive = formData.inactive;
           modifyQuestion.required = formData.required;
           modifyQuestion.multiAnswer = formData.multiAnswer;
+
+          // rows are used only by matrix questions
+          modifyQuestion.matrixRows = QuestionModel.isMatrix(modifyQuestion) ?
+            (modifyQuestion.matrixRows || []) :
+            undefined;
         }
 
         // close popup
@@ -961,9 +1050,9 @@ export class AppFormEditQuestionnaireV2Component
           message: {
             get: () => 'LNG_COMMON_LABEL_DELETE',
             data: () => ({
-              name: item.type === FlattenType.QUESTION ?
-                (item.data as QuestionModel).text :
-                (item.data as AnswerModel).label
+              name: item.type === FlattenType.ANSWER ?
+                (item.data as AnswerModel).label :
+                (item.data as QuestionModel | MatrixRowModel).text
             })
           }
         }
@@ -1003,6 +1092,20 @@ export class AppFormEditQuestionnaireV2Component
           if (answerIndex > -1) {
             parentListOfAnswers.splice(
               answerIndex,
+              1
+            );
+          }
+        } else if (item.type === FlattenType.MATRIX_ROW) {
+          // retrieve array from which we need to remove row
+          const parentListOfRows: MatrixRowModel[] = (item.parent.data as QuestionModel).matrixRows || [];
+
+          // find our row
+          const rowIndex: number = parentListOfRows.findIndex((child) => child === item.data);
+
+          // remove
+          if (rowIndex > -1) {
+            parentListOfRows.splice(
+              rowIndex,
               1
             );
           }
@@ -1254,19 +1357,285 @@ export class AppFormEditQuestionnaireV2Component
   }
 
   /**
+   * Determine used question & matrix row variables (lowercase)
+   */
+  private determineUsedVariables(exclude?: MatrixRowModel): {
+    [variable: string]: true
+  } {
+    // used variables
+    const usedVariables: {
+      [variable: string]: true
+    } = {};
+    const deepAddVariables = (questions: QuestionModel[]) => {
+      (questions || []).forEach((question) => {
+        // no need to enter variable for markup
+        if (
+          question.answerType !== Constants.ANSWER_TYPES.MARKUP.value &&
+          question.variable
+        ) {
+          usedVariables[question.variable.toLowerCase()] = true;
+        }
+
+        // matrix rows
+        if (QuestionModel.isMatrix(question)) {
+          (question.matrixRows || []).forEach((row) => {
+            if (
+              row !== exclude &&
+              row.variable
+            ) {
+              usedVariables[row.variable.toLowerCase()] = true;
+            }
+          });
+        }
+
+        // go through answers
+        (question.answers || []).forEach((answer) => {
+          deepAddVariables(answer.additionalQuestions);
+        });
+      });
+    };
+
+    // determine
+    deepAddVariables(this.value);
+
+    // finished
+    return usedVariables;
+  }
+
+  /**
+   * Show add / modify dialog - matrix row
+   */
+  private showAddModifyMatrixRow(
+    add: boolean,
+    parent: QuestionModel,
+    modifyRow: MatrixRowModel
+  ): void {
+    // construct array of inputs
+    let variableManuallyChanged: boolean = false;
+    const inputs: V2SideDialogConfigInput[] = [];
+
+    // row variables must be unique in the questionnaire (like question variables)
+    const usedVariables = this.determineUsedVariables(modifyRow);
+
+    // details ?
+    if (add) {
+      inputs.push({
+        type: V2SideDialogConfigInputType.HTML,
+        name: 'details',
+        cssClasses: 'gd-form-edit-questionnaire-v2-details',
+        placeholder: this.i18nService.instant(
+          'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_FIELD_LABEL_DETAILS', {
+            details: parent.text || '—'
+          }
+        )
+      });
+    }
+
+    // on view only we should display data differently
+    if (this.viewOnly) {
+      inputs.push(
+        // text
+        {
+          type: V2SideDialogConfigInputType.KEY_VALUE,
+          name: 'text',
+          placeholder: 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_FIELD_LABEL_TEXT',
+          value: modifyRow.text
+        },
+
+        // variable
+        {
+          type: V2SideDialogConfigInputType.KEY_VALUE,
+          name: 'variable',
+          placeholder: 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_FIELD_LABEL_VARIABLE',
+          value: modifyRow.variable
+        }
+      );
+    } else {
+      inputs.push(
+        // text
+        {
+          type: V2SideDialogConfigInputType.TEXTAREA,
+          name: 'text',
+          placeholder: 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_FIELD_LABEL_TEXT',
+          value: modifyRow ?
+            modifyRow.text :
+            '',
+          validators: {
+            required: () => true
+          },
+          change: (data) => {
+            // nothing to do ?
+            const text: string = (data.map.text as IV2SideDialogConfigInputTextarea).value?.trim();
+            if (
+              modifyRow ||
+              !text ||
+              variableManuallyChanged
+            ) {
+              return;
+            }
+
+            // update variable if row is new
+            // - prefix with the matrix variable so it is easy to recognize when exported (e.g. symptoms_fever)
+            (data.map.variable as IV2SideDialogConfigInputText).value = _.snakeCase(`${parent.variable || ''} ${text}`);
+          }
+        },
+
+        // variable
+        // - answers are stored (and exported) using this variable, so it can't be changed once the row was created
+        {
+          type: V2SideDialogConfigInputType.TEXT,
+          name: 'variable',
+          placeholder: 'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_FIELD_LABEL_VARIABLE',
+          value: modifyRow ?
+            modifyRow.variable :
+            '',
+          disabled: () => !!modifyRow,
+          validators: {
+            required: () => !modifyRow,
+            notNumber: () => !modifyRow,
+            notInObject: () => modifyRow ?
+              undefined :
+              {
+                values: usedVariables,
+                err: 'LNG_PAGE_MODIFY_OUTBREAK_QUESTIONNAIRE_ERROR_DUPLICATE_VARIABLE'
+              },
+            noSpace: () => true
+          },
+          change: () => {
+            variableManuallyChanged = true;
+          }
+        }
+      );
+    }
+
+    // buttons
+    const bottomButtons: IV2SideDialogConfigButton[] = [];
+
+    // save
+    if (!this.viewOnly) {
+      bottomButtons.push({
+        type: IV2SideDialogConfigButtonType.OTHER,
+        label: modifyRow ?
+          'LNG_COMMON_BUTTON_UPDATE' :
+          'LNG_COMMON_BUTTON_ADD',
+        color: 'primary',
+        key: 'apply',
+        disabled: (_data, handler): boolean => {
+          return !handler.form || handler.form.invalid;
+        }
+      });
+    }
+
+    // cancel
+    bottomButtons.push({
+      type: IV2SideDialogConfigButtonType.CANCEL,
+      label: 'LNG_COMMON_BUTTON_CANCEL',
+      color: 'text'
+    });
+
+    // show dialog
+    this.dialogV2Service
+      .showSideDialog({
+        title: {
+          get: () => this.viewOnly ?
+            'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_BUTTON_VIEW' : (
+              modifyRow ?
+                'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_BUTTON_MODIFY' :
+                'LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_BUTTON_ADD_NEW'
+            )
+        },
+        hideInputFilter: true,
+        dontCloseOnBackdrop: true,
+        width: '60rem',
+        bottomButtons,
+        inputs
+      })
+      .subscribe((response) => {
+        // cancelled ?
+        if (response.button.type === IV2SideDialogConfigButtonType.CANCEL) {
+          // finished
+          return;
+        }
+
+        // add / update row
+        const formData = this.formHelperService.getFields(response.handler.form);
+        if (add) {
+          // create row
+          const row: MatrixRowModel = new MatrixRowModel(formData);
+
+          // add to list
+          if (!parent.matrixRows) {
+            parent.matrixRows = [];
+          }
+          parent.matrixRows.push(row);
+
+          // make sure rows are visible
+          delete parent.collapsed;
+
+          // scroll item
+          this.scrollToItem(row);
+        } else {
+          // update row
+          modifyRow.text = formData.text;
+        }
+
+        // close popup
+        response.handler.hide();
+
+        // flatten
+        this.nonFlatToFlat();
+
+        // trigger on change
+        this.onChange(this.value);
+
+        // mark dirty
+        this.control?.markAsDirty();
+
+        // update ui
+        this.detectChanges();
+      });
+  }
+
+  /**
+   * Add matrix row
+   */
+  addMatrixRow(parent: QuestionModel): void {
+    this.showAddModifyMatrixRow(
+      true,
+      parent,
+      undefined
+    );
+  }
+
+  /**
+   * View / Edit matrix row
+   */
+  viewEditMatrixRow(
+    row: MatrixRowModel,
+    parent: QuestionModel
+  ): void {
+    this.showAddModifyMatrixRow(
+      false,
+      parent,
+      row
+    );
+  }
+
+  /**
    * Expand collapse
    */
   expandCollapse(item: IFlattenNode): void {
     // can't collapse or expand
+    const data = item.data as QuestionModel | AnswerModel;
     if (!item.canCollapseOrExpand) {
       return;
     }
 
     // expand / collapse
-    if (item.data.collapsed) {
-      delete item.data.collapsed;
+    if (data.collapsed) {
+      delete data.collapsed;
     } else {
-      item.data.collapsed = true;
+      data.collapsed = true;
     }
 
     // redraw
@@ -1275,8 +1644,9 @@ export class AppFormEditQuestionnaireV2Component
 
   /**
    * Clone question / answer
+   * - matrix rows can't be cloned (add a new row instead)
    */
-  cloneItem(item: IFlattenNode): void {
+  cloneItem(item: IFlattenNode & { data: QuestionModel | AnswerModel }): void {
     // display loading - if we need to create a lot of inputs..it takes a bit of time
     const loading = this.dialogV2Service.showLoadingDialog();
 
@@ -1328,6 +1698,15 @@ export class AppFormEditQuestionnaireV2Component
           // add variable
           usedQuestionVariables[question.variable.toLowerCase()] = true;
 
+          // matrix rows variables are unique in the questionnaire too
+          if (QuestionModel.isMatrix(question)) {
+            (question.matrixRows || []).forEach((row) => {
+              if (row.variable) {
+                usedQuestionVariables[row.variable.toLowerCase()] = true;
+              }
+            });
+          }
+
           // go through answers
           if (question.answers?.length > 0) {
             question.answers.forEach((answer) => {
@@ -1347,7 +1726,10 @@ export class AppFormEditQuestionnaireV2Component
         inputs.forEach((input) => {
           // nothing to do ?
           if (
-            !(input.data instanceof QuestionModel) ||
+            !(
+              input.data instanceof QuestionModel ||
+              input.data instanceof MatrixRowModel
+            ) ||
             !(input as IV2SideDialogConfigInputText).value
           ) {
             return;
@@ -1431,6 +1813,31 @@ export class AppFormEditQuestionnaireV2Component
               }
             }
           );
+
+          // matrix rows need new variables too
+          if (QuestionModel.isMatrix(question)) {
+            (question.matrixRows || []).forEach((row, rowIndex) => {
+              inputs.push({
+                type: V2SideDialogConfigInputType.TEXT,
+                name: `${question.variable}[matrixRows][${rowIndex}][variable]`,
+                placeholder: `${this.i18nService.instant('LNG_QUESTIONNAIRE_TEMPLATE_QUESTION_MATRIX_ROW_FIELD_LABEL_VARIABLE')} – ${row.text}`,
+                value: undefined,
+                data: row,
+                change: () => {
+                  // update unique variables
+                  refreshQuestionVariables();
+                },
+                validators: {
+                  required: () => true,
+                  noSpace: () => true,
+                  notInObject: () => ({
+                    values: usedQuestionVariables,
+                    err: 'LNG_PAGE_MODIFY_OUTBREAK_QUESTIONNAIRE_ERROR_DUPLICATE_VARIABLE'
+                  })
+                }
+              });
+            });
+          }
 
           // go through answers
           if (question.answers?.length > 0) {
@@ -1542,6 +1949,20 @@ export class AppFormEditQuestionnaireV2Component
             return;
           }
 
+          // clone matrix rows
+          const cloneMatrixRows = (question: QuestionModel): MatrixRowModel[] => {
+            // not a matrix ?
+            if (!QuestionModel.isMatrix(question)) {
+              return undefined;
+            }
+
+            // clone
+            return (question.matrixRows || []).map((row, rowIndex) => new MatrixRowModel({
+              text: row.text,
+              variable: (response.data.map[`${question.variable}[matrixRows][${rowIndex}][variable]`] as IV2SideDialogConfigInputText).value
+            }));
+          };
+
           // clone questions
           const cloneQuestions = (
             questionsToClone: QuestionModel[]
@@ -1581,6 +2002,7 @@ export class AppFormEditQuestionnaireV2Component
               clonedQuestion.answerType = question.answerType;
               clonedQuestion.answersDisplay = question.answersDisplay;
               clonedQuestion.order = accumulator.length;
+              clonedQuestion.matrixRows = cloneMatrixRows(question);
 
               // attach
               accumulator.push(clonedQuestion);
@@ -1648,6 +2070,7 @@ export class AppFormEditQuestionnaireV2Component
             clonedQuestion.answerType = item.data.answerType;
             clonedQuestion.answersDisplay = item.data.answersDisplay;
             clonedQuestion.order = acc.length;
+            clonedQuestion.matrixRows = cloneMatrixRows(item.data);
 
             // attach
             acc.push(clonedQuestion);

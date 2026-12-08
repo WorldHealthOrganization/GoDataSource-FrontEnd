@@ -369,7 +369,8 @@ export class ImportDataComponent
       [propertyPath: string]: IModelArrayProperties
     },
     fileType: ImportDataExtension,
-    extraDataUsedToFormat: any
+    extraDataUsedToFormat: any,
+    translate?: (token: string) => string
   ) => void;
 
   // Keep all file data ( header columns, module information, drop-down options etc )
@@ -1397,6 +1398,47 @@ export class ImportDataComponent
       }
     };
 
+    // nested array properties (e.g. questionnaire questions) are matched to file columns by field name (variable) or by translated label
+    // a label isn't always unique (e.g. several follow-up questions named "Please specify"), and matching by it would map the same column to all of them
+    // so we match by label only if no sibling has the same label or a field name equal to it
+    const ambiguousParentLabels = new Set<string>();
+    _.each(this.importableObject.modelProperties, (value, property: string) => {
+      // nothing to check ?
+      if (!_.isObject(value)) {
+        return;
+      }
+
+      // count how many siblings are identified by each normalized field name / label
+      const siblingsPerKey = new Map<string, number>();
+      const labelKeys = new Map<string, string>();
+      _.each(value, (childValue, childProperty: string) => {
+        // only nested arrays with labels
+        const childPath: string = `${property}.${childProperty}`;
+        if (
+          !_.isObject(childValue) ||
+          !childProperty.endsWith('[]') ||
+          !this.fieldsWithoutTokens?.[childPath]
+        ) {
+          return;
+        }
+
+        // count keys (once per sibling)
+        const fieldKey: string = _.camelCase(childProperty.substring(0, childProperty.length - 2)).toLowerCase();
+        const labelKey: string = _.camelCase(this.i18nService.instant(this.fieldsWithoutTokens[childPath])).toLowerCase();
+        labelKeys.set(childPath, labelKey);
+        new Set([fieldKey, labelKey]).forEach((key) => {
+          siblingsPerKey.set(key, (siblingsPerKey.get(key) || 0) + 1);
+        });
+      });
+
+      // determine ambiguous labels
+      labelKeys.forEach((labelKey, childPath) => {
+        if (siblingsPerKey.get(labelKey) > 1) {
+          ambiguousParentLabels.add(childPath);
+        }
+      });
+    });
+
     // map file headers with model properties
     const mapToHeaderFile = (
       value: string | ImportableFilePropertiesModel,
@@ -1439,13 +1481,16 @@ export class ImportDataComponent
           const parentPathTranslation: string = this.fieldsWithoutTokens && this.fieldsWithoutTokens[parentPath] !== undefined ?
             (this.fieldsWithoutTokens[parentPath] ? this.i18nService.instant(this.fieldsWithoutTokens[parentPath]) : '') :
             undefined;
+          const canMatchByParentLabel: boolean = !ambiguousParentLabels.has(parentPath);
           if (
             parentPath &&
             parentPathTranslation !== undefined && (
               (
+                canMatchByParentLabel &&
                 parentPathTranslation &&
                 (mappedHeaderObj = mappedHeaders[_.camelCase(`${parentPathTranslation}[].${this.i18nService.instant(value)}`).toLowerCase()])
               ) || (
+                canMatchByParentLabel &&
                 parentPrefix &&
                 (mappedHeaderObj = mappedHeaders[_.camelCase(
                   `${parentPrefix}${parentPathTranslation !== '' ? ('.' + parentPathTranslation + '[]') : ''}.${this.i18nService.instant(value)}`
@@ -1467,6 +1512,7 @@ export class ImportDataComponent
           } else if (
             mappedHeaders[_.camelCase(`${parentPath}.${this.i18nService.instant(value)}[1]`).toLowerCase()] ||
             mappedHeaders[_.camelCase(`${this.i18nService.instant(value)}[1]`).toLowerCase()] || (
+              canMatchByParentLabel &&
               parentPathTranslation !== undefined &&
               parentPrefix &&
               mappedHeaders[_.camelCase(
@@ -1482,6 +1528,7 @@ export class ImportDataComponent
                 if (
                   (mappedHeaderObj = mappedHeaders[_.camelCase(`${parentPath}.${this.i18nService.instant(value)}[${this.i18nService.instant(supportedLevel.label)}]`).toLowerCase()]) ||
                   (mappedHeaderObj = mappedHeaders[_.camelCase(`${this.i18nService.instant(value)}[${this.i18nService.instant(supportedLevel.label)}]`).toLowerCase()]) || (
+                    canMatchByParentLabel &&
                     parentPathTranslation !== undefined &&
                     parentPrefix &&
                     (mappedHeaderObj = mappedHeaders[_.camelCase(
